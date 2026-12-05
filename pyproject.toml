@@ -3,12 +3,13 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "evidence-harness"
+name = "gst-harness"
 version = "0.1.0"
 description = "Evaluator-gated iteration with scoped experiment memory"
 requires-python = ">=3.10"
 
 [project.scripts]
+gst-harness = "evidence_harness.cli:main"
 evidence-harness = "evidence_harness.cli:main"
 
 [tool.setuptools.packages.find]

@@ -1,6 +1,6 @@
 ---
-name: evidence-harness
-description: Use EvidenceHarness to iterate on text artifacts when a repeatable evaluator can score candidates, including algorithm configs, structured rules, and small code experiments.
+name: gst-harness
+description: Use GST Harness to iterate on text artifacts when a repeatable evaluator can score candidates, including algorithm configs, structured rules, and small code experiments.
 ---
 
 Before running a task, identify the editable files, the trusted evaluator command, and the score buckets that must be protected. If a metric can hide failure on a rare bucket, report that bucket separately. Use a versioned scope and list evaluator code and dataset files under `evaluator.inputs`.

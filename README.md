@@ -1,57 +1,73 @@
-# EvidenceHarness
+# GST Harness
 
-EvidenceHarness takes a baseline artifact and a trusted evaluator and iterates on the artifact with a model. It adapts MTASA's Fool/Teacher/Genius split, exact text edits, per-bucket gates and BM25 experiment memory to tasks with an explicit score contract. The CLI and Python API support arbitrary named text bundles, including code, rules and configuration.
+**An agent harness for changes you can score.**
+
+Give GST a baseline and a grader. The **Student** proposes a patch, the **Teacher** reviews when configured, and the **Genius** evaluates the result. Every accepted change has an audit trail. Every protected score bucket gets a veto by default.
+
+[Quick start](#try-it) · [How it works](#how-it-works) · [Evaluation](#evaluation) · [Codex skill](skills/gst-harness/SKILL.md)
 
 ## Try it
 
-Python 3.10+ and SQLite are enough for the runtime. From a checkout:
+Run two complete tasks with reference proposers. Python 3.10+, no API key, no paid tokens.
 
 ```sh
-python3 -m unittest discover -s tests -v
-python3 -m evals.replay --summary
+git clone https://github.com/Nerolithos/GST-Harness.git
+cd GST-Harness
 python3 -m evals.offline
+python3 -m evals.replay --summary
 ```
 
-For a live CLI run, supply a credential through your environment and adjust the example endpoint and model as needed:
+The first command runs the same editing and acceptance loop on **routing** (cost **9 → 4**) and **text normalization** (errors **2.5 → 0**). The replay exercises failure cases and review scheduling with scripted responses.
+
+For a live example, set `DASHSCOPE_API_KEY` in your environment, or edit the [sample config](examples/normalization/harness.json) for your OpenAI-compatible endpoint. An editable install via `python3 -m pip install -e .` provides `gst-harness`.
 
 ```sh
-python3 -m evidence_harness.cli run examples/normalization/harness.json --id normalization
-python3 -m evidence_harness.cli inspect --id normalization
+python3 -m evidence_harness.cli run examples/normalization/harness.json --id normalize
+python3 -m evidence_harness.cli inspect --id normalize
 ```
-
-An editable install also provides the `evidence-harness` command. The CLI writes a JSON report with the retained artifact and every round. Inputs are read from the config folder. SQLite defaults to `.state/experiments.sqlite`. A run ID resumes its committed rounds under the same configuration. Use a new ID for other parameters or another independent trial and use a separate database when benchmarking without shared memory.
-
-A trusted evaluator command receives `{"artifact":{"candidate.json":"…"}}` as JSON on stdin. It emits a JSON object such as `{"buckets":{"common":3,"rare":0},"valid":true,"feedback":"…"}`. Buckets have fixed names and minimize cost. Include the judge script and versioned inputs in `evaluator.inputs` to isolate results and memory when their bytes change. Bump the explicit scope when other evaluator dependencies change. Command adapters use a deadline and a minimal child environment. The command itself runs with host privileges. Supply an external sandbox inside the evaluator if evaluating model-generated executable code. The model can only propose edits to the specified text bundle.
 
 ## How it works
 
-- **Atomic edits and provenance.** Each search string must occur exactly once. A change lands in a draft as a batch. SQLite stores candidate hashes, parent hashes, text, scores, model usage and outcomes. An interrupted run resumes at the first uncommitted round. Use one process per run ID. Completed rounds survive crashes and an uncommitted model call may be repeated.
-- **Deterministic promotion.** The default gate requires validity, a lower mean bucket cost and zero bucket regression. An optional absolute bucket tolerance is capped against both the baseline and incumbent, limiting cumulative drift. Rejected experiments stay inspectable.
-- **Evidence-scoped memory.** BM25 ranks past hypotheses with affected-bucket overlap and measured relative gain. Only scored, valid experiments enter retrieval. Every record ties its hypothesis to measured deltas and a candidate hash. The same parameters can run with retrieval off for an ablation.
-- **Budgeted review.** `off` makes one proposal call. `self` and `independent` allocate a review call with separate prompts and the same output cap. An independent reviewer can use the proposer model or a second model configuration. `adaptive` requests a review after two rounds without promotion. Each request starts fresh from a handoff containing the incumbent, evaluator feedback, three recent rounds and up to four memory entries.
+```mermaid
+flowchart LR
+    A[Baseline or incumbent] --> S[Student proposes a patch]
+    T[Teacher reviews when configured] --> S
+    S --> G[Genius runs your evaluator]
+    G --> J[SQLite experiment journal]
+    G -->|valid, lower cost, protected buckets pass| A
+    J -->|BM25, affected buckets, measured gain| S
+```
+
+- **Catch regressions that a mean hides.** Exact-match edits apply as a batch. The evaluator decides what counts as valid, and GST checks the mean and each bucket before accepting the patch.
+- **Use memory grounded in scores.** Retrieved notes carry a candidate hash and measured bucket deltas. Experiment evidence stays scoped to the task and evaluator inputs.
+- **Control review cost.** Choose `off`, `self`, `independent`, or `adaptive`. Self-review and independent review give you matched call budgets for role comparisons. Adaptive review triggers after two rounds without promotion.
+- **Resume with the evidence intact.** SQLite stores the artifact, parent, scores, usage, and outcome of each round. Rerun the same configuration and ID to continue after the last committed round. Use one process per run ID.
+
+### Bring your own grader
+
+Supply a JSON config like the [minimal example](examples/normalization/harness.json). Point `files` at the editable text bundle and set `evaluator.argv` to a trusted command. The command reads an artifact bundle from stdin and writes one JSON score to stdout.
+
+```json
+{"buckets":{"common":3,"rare":0},"valid":true,"feedback":"Inspect the remaining common cases."}
+```
+
+Use fixed bucket names and lower-is-better metrics. List judge and dataset files under `evaluator.inputs` so GST scopes memory to their contents. Bump the scope when other evaluator dependencies change. Generated executable code needs an isolation boundary in the evaluator. The evaluator command itself runs with host privileges.
 
 ## Evaluation
 
-The deterministic replay runs twelve score fixtures. It injects known failures and checks the actual gate, retrieval path and reviewer scheduling.
+| Check | Observed |
+| --- | ---: |
+| Block an average-score improvement that hurts one bucket | **12/12** scripted fixtures |
+| Retrieve prior negative evidence and try the alternative | **12/12** scripted fixtures |
+| Adaptive vs every-round independent review | **12 vs 36** review calls, same retained score in **12/12** scripted fixtures |
+| Routing and normalization | **9 → 4** cost, **2.5 → 0** errors with reference proposers |
 
-| Mechanism | Observed replay behavior |
-|---|---:|
-| Default per-bucket gate | 12/12 average-score wins with a bucket regression blocked |
-| Tolerance of two points | 12/12 of the deliberately allowed tradeoffs admitted |
-| Retrieval with scripted proposer | 12/12 fixtures use prior negative evidence to choose the alternate candidate |
-| Adaptive review after a stall | 12 calls vs 36 always-on, same retained score in 12/12 scripted fixtures |
+These are deterministic mechanism and integration checks. Live model quality and held-out generalization are separate measurements. The [paired model runner](evals/live.py) compares off, self, and independent review across two tasks and two seeds, with token and wall-time reporting. See [replay fixtures](evals/replay.py) and [reference task runs](evals/offline.py) for the workloads behind the table.
 
-The offline end-to-end smoke also runs two separate task adapters with deterministic reference proposers. Routing improves from 9 to 4, while text normalization improves from 2.5 to 0. These are task-wiring checks.
+Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 
-These fixtures test mechanics. The scripted chooser is deliberately responsive to evidence and review. Live model effect sizes require the separate paired benchmark, which covers routing and text normalization with two fixed seeds, the same per-role caps, and three review modes. The benchmark disables cross-run memory, counts recorded tokens and reports costs per task. The normalization task exposes the answer table and primarily checks the editing protocol. These are small sanity workloads with no held-out suite.
+## Origin
 
-```sh
-HARNESS_ENDPOINT=https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions \
-HARNESS_MODEL=qwen-plus python3 -m evals.live
-```
+GST stands for **Genius · Student · Teacher**. The idea came from [MTASA](https://github.com/Nerolithos/MTASA), a Meituan hackathon project where a coding agent improved a delivery solver against a deterministic judge. GST extracts that experiment loop, scoped memory, and optional review as a Python harness. Structured handoffs and evaluator separation were also informed by [Anthropic](https://www.anthropic.com/research/harness-design-long-running-apps) and [OpenAI](https://openai.com/index/harness-engineering/).
 
-The live script defaults to the `DASHSCOPE_API_KEY` environment variable. Set `HARNESS_KEY_ENV` to use another variable name.
-
-## Origins
-
-MTASA supplied the core iteration and memory ideas. Structured handoffs and evaluator separation were informed by [Anthropic's harness design notes](https://www.anthropic.com/research/harness-design-long-running-apps) and [OpenAI's harness engineering write-up](https://openai.com/index/harness-engineering/). MIT attribution is retained from [MTASA](https://github.com/Nerolithos/MTASA/tree/d09a2f66f4d6bd82ba81b22d2af553e46cf1a999). The reusable [Codex skill](skills/evidence-harness/SKILL.md) ships with the repo.
+[MIT License](LICENSE).
