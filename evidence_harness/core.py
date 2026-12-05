@@ -7,6 +7,8 @@ import sqlite3
 from statistics import mean
 from typing import Callable
 
+from .json_edits import json_object, update_values
+
 
 def encode(value: object) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -38,21 +40,27 @@ class Score:
     buckets: dict[str, float]
     valid: bool = True
     feedback: str = ""
+    objective: float | None = None
 
     def __post_init__(self):
         if (not self.buckets or any(not isinstance(key, str) or type(value) not in (int, float)
                                     or not math.isfinite(value)
                                     for key, value in self.buckets.items())
-                or type(self.valid) is not bool or not isinstance(self.feedback, str)):
+                or type(self.valid) is not bool or not isinstance(self.feedback, str)
+                or (self.objective is not None and (
+                    type(self.objective) not in (int, float) or not math.isfinite(self.objective)))):
             raise ValueError("invalid evaluator result")
 
     @property
     def cost(self) -> float:
-        return mean(self.buckets.values())
+        return self.objective if self.objective is not None else mean(self.buckets.values())
 
     def as_dict(self) -> dict:
-        return {"buckets": self.buckets, "cost": self.cost,
-                "valid": self.valid, "feedback": self.feedback[:1500]}
+        result = {"buckets": self.buckets, "cost": self.cost,
+                  "valid": self.valid, "feedback": self.feedback[:1500]}
+        if self.objective is not None:
+            result["objective"] = self.objective
+        return result
 
 
 @dataclass(frozen=True)
@@ -144,7 +152,8 @@ class Journal:
 def run(*, journal: Journal, run_id: str, task: str, scope: str,
         baseline: dict[str, str], evaluate: Evaluator, proposer: Model,
         policy: Policy, model_id: str, reviewer: Model | None = None,
-        holdout: Evaluator | None = None, holdout_id: str | None = None) -> dict:
+        holdout: Evaluator | None = None, holdout_id: str | None = None,
+        json_edit_files: tuple[str, ...] = (), protected_buckets: tuple[str, ...] | None = None) -> dict:
     from .memory import retrieve
 
     if not task.strip() or not scope.strip() or not baseline or any(
@@ -154,13 +163,25 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
         raise ValueError("holdout evaluator and version ID must be supplied together")
     if holdout is not None:
         scope = digest([scope, holdout_id])
-    signature = digest([scope, task, baseline, vars(policy), model_id])
+    if json_edit_files:
+        if len(set(json_edit_files)) != len(json_edit_files) or any(name not in baseline for name in json_edit_files):
+            raise ValueError("JSON edit files must be distinct names from the artifact bundle")
+        for name in json_edit_files:
+            json_object(baseline[name])
+    signature_parts = [scope, task, baseline, vars(policy), model_id]
+    if json_edit_files:
+        signature_parts.append({"json_edit_files": sorted(json_edit_files)})
+    if protected_buckets is not None:
+        signature_parts.append({"protected_buckets": sorted(protected_buckets)})
+    signature = digest(signature_parts)
     journal.start(run_id, scope, signature)
     events = journal.events(run_id)
     if not events:
         score = evaluate(baseline)
         if not score.valid:
             raise ValueError("baseline must pass the evaluator validity gate")
+        if protected_buckets is not None and not set(protected_buckets) <= score.buckets.keys():
+            raise ValueError("protected buckets must exist in the development evaluator result")
         event = {"step": 0, "outcome": "baseline", "score": score.as_dict(),
                  "artifact": baseline, "candidate_id": digest(baseline)}
         if holdout is not None:
@@ -170,6 +191,7 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
             event["holdout"] = validation.as_dict()
         journal.append(run_id, 0, event)
         events = [event]
+    protected = set(events[0]["score"]["buckets"] if protected_buckets is None else protected_buckets)
     seen = {row["candidate_id"] for row in events if row.get("score") is not None and row["outcome"] != "holdout_error"}
     incumbent = next(row for row in reversed(events) if row["outcome"] in {"accepted", "baseline"})
     for step in range(len(events), policy.rounds + 1):
@@ -181,6 +203,12 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
         evidence = retrieve(journal.evidence(scope), query, set(report["buckets"])) if policy.memory else []
         context = {"task": task, "artifact": incumbent["artifact"], "judge": report,
                    "recent": history, "memory": evidence}
+        if protected_buckets is not None:
+            context["protected_buckets"] = list(protected_buckets)
+        if json_edit_files:
+            context["json_documents"] = {name: json_object(incumbent["artifact"][name]) for name in json_edit_files}
+            context["artifact"] = {name: value for name, value in incumbent["artifact"].items()
+                                   if name not in json_edit_files}
         event = {"step": step, "before": report["cost"], "previous_buckets": report["buckets"],
                  "parent": incumbent["candidate_id"], "usage": []}
         may_review = policy.review != "off" and (policy.review != "adaptive"
@@ -203,7 +231,12 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
             if not isinstance(hypothesis, str) or not hypothesis.strip():
                 raise ValueError("expected a concise hypothesis")
             event["hypothesis"] = hypothesis.strip()[:500]
-            artifact = apply_edits(incumbent["artifact"], reply.value)
+            if json_edit_files:
+                artifact = update_values(incumbent["artifact"], reply.value, json_edit_files)
+                if artifact == incumbent["artifact"] or sum(len(value.encode()) for value in artifact.values()) > 131072:
+                    raise ValueError("empty change or artifact exceeds 128 KiB")
+            else:
+                artifact = apply_edits(incumbent["artifact"], reply.value)
             candidate_id = digest(artifact)
             event.update(artifact=artifact, candidate_id=candidate_id)
             if candidate_id in seen:
@@ -212,12 +245,15 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
                 candidate_score = evaluate(artifact)
                 if candidate_score.buckets.keys() != report["buckets"].keys():
                     raise ValueError("evaluator changed the bucket schema")
+                if (candidate_score.objective is not None) != ("objective" in report):
+                    raise ValueError("evaluator changed the objective schema")
                 event["score"] = candidate_score.as_dict()
                 seen.add(candidate_id)
                 if not candidate_score.valid:
                     event["outcome"] = "invalid"
                 elif any(value > min(report["buckets"][key], events[0]["score"]["buckets"][key]) + policy.tolerance
-                         for key, value in candidate_score.buckets.items()):
+                         for key, value in candidate_score.buckets.items()
+                         if key in protected):
                     event["outcome"] = "regressed"
                 elif candidate_score.cost >= report["cost"]:
                     event["outcome"] = "no_gain"
@@ -226,12 +262,13 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
                     if holdout is not None:
                         try:
                             validation = holdout(artifact)
-                            prior = incumbent["holdout"]["buckets"]
-                            if validation.buckets.keys() != prior.keys():
-                                raise ValueError("holdout changed the bucket schema")
+                            prior = incumbent["holdout"]
+                            if (validation.buckets.keys() != prior["buckets"].keys()
+                                    or (validation.objective is not None) != ("objective" in prior)):
+                                raise ValueError("holdout changed the score schema")
                             event["holdout"] = validation.as_dict()
-                            if not validation.valid or any(
-                                    value > prior[key] for key, value in validation.buckets.items()):
+                            if not validation.valid or validation.cost > prior["cost"] or any(
+                                    value > prior["buckets"][key] for key, value in validation.buckets.items()):
                                 event["outcome"] = "holdout_rejected"
                         except (ValueError, RuntimeError, OSError):
                             event["outcome"] = "holdout_error"

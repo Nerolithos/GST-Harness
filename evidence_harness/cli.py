@@ -55,6 +55,9 @@ def main():
                          proposer=ChatModel(**config["proposer"]),
                          reviewer=ChatModel(**config["reviewer"]) if "reviewer" in config else None,
                          policy=Policy(**config.get("policy", {})),
+                         json_edit_files=tuple(config.get("json_edit_files", [])),
+                         protected_buckets=(tuple(config["protected_buckets"])
+                                            if "protected_buckets" in config else None),
                          model_id=digest([config["proposer"], config.get("reviewer")]))
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:

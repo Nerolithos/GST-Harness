@@ -1,10 +1,22 @@
 # GST Harness
 
-**An agent harness for changes you can score.**
+**An agent harness for problems with a judge and a score.**
 
 Give GST a baseline and a grader. The **Student** proposes a patch, the **Teacher** reviews when configured, and the **Genius** evaluates the result. Every accepted change has an audit trail. Every protected score bucket gets a veto by default.
 
-[Quick start](#try-it) · [How it works](#how-it-works) · [Evaluation](#evaluation) · [Codex skill](skills/gst-harness/SKILL.md)
+[When to use it](#when-to-use-gst) · [Quick start](#try-it) · [How it works](#how-it-works) · [Evaluation](#evaluation) · [Codex skill](skills/gst-harness/SKILL.md)
+
+## When to use GST
+
+Use GST when you can supply a baseline, a repeatable judge, and a clear direction of improvement. The candidate can be a solver, a configuration, or a ruleset.
+
+| Scenario | What Genius measures |
+| --- | --- |
+| Solver or optimization leaderboard | Official score or a local approximation, plus feasibility and per-scenario regressions |
+| Programming problem with reference answers | Passed cases or numeric error against reference outputs, with hard checks for invalid output |
+| Model, configuration, or ruleset tuning | A fixed metric on labeled examples, with separate validation and final test splits |
+
+Teacher helps choose the next experiment. The judge determines whether it wins. For open-ended tasks with subjective outcomes, define a repeatable rubric and grader first. When using a local approximation of an online judge, report the local score as a proxy and verify selected candidates on the real leaderboard.
 
 ## Try it
 
@@ -59,6 +71,14 @@ Add a `holdout` object alongside `evaluator` with the same `argv`, `inputs`, and
 
 GST records detailed validation results in the local journal and final report. Prompts carry the decision only. Repeated promotion decisions still expose a signal, so reserve a third split for final reporting. Treat the journal as local experiment data if it contains private validation details.
 
+### Configure a scored task
+
+Genius accepts a deterministic numeric `objective` alongside diagnostic `buckets`. Return the leaderboard's cost directly, or negate a higher-is-better score. This value drives promotion, while `protected_buckets` selects the development buckets that may veto a candidate. Omit either field to keep the mean-cost and protect-every-bucket defaults. When configured, validation still protects its own objective and every validation bucket.
+
+For example, an evaluator can return `{"objective": 85, "buckets": {"invalid": 0, "slow": 1}}` and set `"protected_buckets": ["invalid"]` in the run configuration. A slower candidate can be considered if it lowers the official penalty and remains valid.
+
+Set `json_edit_files` to opt selected artifacts into value-only JSON updates. GST preserves keys and scalar types, rejects duplicate updates, and leaves the other files read-only in this mode. Text workflows still use exact-match edits. Set `structured_outputs: true` on a proposer or reviewer whose endpoint supports JSON Schema over Chat Completions. This checks response shape at generation time. Genius still decides whether a candidate obeys the task and improves its score.
+
 ## Evaluation
 
 | Check | Observed |
@@ -79,6 +99,8 @@ Reproduce with the Wine CSV shipped by [scikit-learn](https://github.com/scikit-
 ```sh
 python3 -m evals.wine /path/to/wine_data.csv
 ```
+
+A local Llama 3 8B rerun used the same three scored tasks, seed 11, and two rounds per arm. With value-only JSON updates and response schemas, self-review supplied usable advice on **6/6** calls, up from **0/6**. Normalization reached zero errors with review off and with self-review. Independent review reduced its normalization error from **2.5 to 1**, and still missed the target. Neither protocol solved the routing or rule-inference tasks in this comparison. These nine paired attempts measure a combined protocol change on one underlying model.
 
 Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 
