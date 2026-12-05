@@ -72,6 +72,14 @@ These are deterministic mechanism and integration checks. Live model quality and
 
 The [paired validation-gate assay](evals/holdout.py) uses the same two scripted proposals on both sides, with development, promotion validation, and final test inputs kept separate. Development errors reach zero in both arms. On the final test, normalization errors are **12 vs 0** and routing-policy errors are **18 vs 0**, summed over six fixtures per task, with the validation gate off vs on. Run it with `python3 -m evals.holdout`. It demonstrates a specific shortcut failure in a controlled setting. Live model gains and external benchmark results require separate measurements.
 
+A separate [UCI Wine check](evals/results/wine-v1.json) compares the same fixed KNN search on 16 paired stratified splits of 178 real records. Each split separates fitting, development, promotion validation, and final test. This observed **4.17% macro test error in both arms** and **1 win / 14 ties / 1 loss** for the optional gate, despite seven validation rejections. Splits reuse the dataset, so the 16 results are descriptive. The gate enforces a validation policy, and its impact on final accuracy depends on the workload.
+
+Reproduce with the Wine CSV shipped by [scikit-learn](https://github.com/scikit-learn/scikit-learn/blob/main/sklearn/datasets/data/wine_data.csv):
+
+```sh
+python3 -m evals.wine /path/to/wine_data.csv
+```
+
 Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 
 ## Origin
