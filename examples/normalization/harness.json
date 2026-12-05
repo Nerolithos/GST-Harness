@@ -1,0 +1,13 @@
+{
+  "task": "Normalize the values of candidate.json. Keep every key exactly. Lowercase values and trim outer spaces. For codes remove spaces and hyphens.",
+  "scope": "normalization-v1",
+  "files": ["candidate.json"],
+  "evaluator": {"argv": ["python3", "judge.py"], "inputs": ["judge.py"], "timeout": 5},
+  "proposer": {
+    "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "model": "qwen-plus",
+    "key_env": "DASHSCOPE_API_KEY",
+    "extra": {"enable_thinking": false, "response_format": {"type": "json_object"}}
+  },
+  "policy": {"rounds": 3, "review": "adaptive", "memory": true}
+}
