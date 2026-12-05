@@ -7,6 +7,18 @@ from .adapters import ChatModel, CommandEvaluator
 from .core import Journal, Policy, digest, run
 
 
+
+def evaluator_config(root: Path, config: dict) -> tuple[CommandEvaluator, dict]:
+    inputs = {}
+    for name in config.get("inputs", []):
+        source = (root / name).resolve()
+        if not source.is_relative_to(root):
+            raise ValueError("evaluator inputs must be inside the configuration directory")
+        inputs[name] = digest(source.read_bytes().hex())
+    evaluator = CommandEvaluator(config["argv"], root, config.get("timeout", 20))
+    return evaluator, inputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -30,17 +42,16 @@ def main():
                 if not source.is_relative_to(root):
                     raise ValueError("artifact files must be inside the configuration directory")
                 baseline[name] = source.read_text(encoding="utf-8")
-            evaluator = config["evaluator"]
-            judge_inputs = {}
-            for name in evaluator.get("inputs", []):
-                source = (root / name).resolve()
-                if not source.is_relative_to(root):
-                    raise ValueError("evaluator inputs must be inside the configuration directory")
-                judge_inputs[name] = digest(source.read_bytes().hex())
-            scope = digest([config["scope"], config["task"], evaluator, judge_inputs])
+            evaluator, inputs = evaluator_config(root, config["evaluator"])
+            settings = config["evaluator"]
+            # Keep the original development scope derivation for existing journals.
+            scope = digest([config["scope"], config["task"], settings, inputs])
+            holdout, holdout_id = None, None
+            if "holdout" in config:
+                holdout, holdout_inputs = evaluator_config(root, config["holdout"])
+                holdout_id = digest([config["holdout"], holdout_inputs])
             result = run(journal=journal, run_id=args.id, task=config["task"], scope=scope,
-                         baseline=baseline, evaluate=CommandEvaluator(evaluator["argv"], root,
-                                                                       evaluator.get("timeout", 20)),
+                         baseline=baseline, evaluate=evaluator, holdout=holdout, holdout_id=holdout_id,
                          proposer=ChatModel(**config["proposer"]),
                          reviewer=ChatModel(**config["reviewer"]) if "reviewer" in config else None,
                          policy=Policy(**config.get("policy", {})),

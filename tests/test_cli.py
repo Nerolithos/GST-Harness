@@ -43,3 +43,34 @@ class CommandLineTest(unittest.TestCase):
                     main()
                     opener.assert_not_called()
             self.assertEqual((root / "case" / "candidate.json").read_text(), before)
+
+
+    def test_holdout_files_are_part_of_resume_identity(self):
+        example = Path(__file__).resolve().parents[1] / "examples" / "normalization"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(example, root / "case")
+            config_path = root / "case" / "harness.json"
+            config = json.loads(config_path.read_text())
+            config["policy"] = {"rounds": 1, "review": "off"}
+            config["holdout"] = {"argv": ["python3", "validate.py"], "inputs": ["validate.py"]}
+            config_path.write_text(json.dumps(config))
+            validator = root / "case" / "validate.py"
+            declaration = '{"buckets": {"reserved": 1}, "valid": true}'
+            validator.write_text(f"print({declaration!r})\n")
+            response = {"choices": [{"message": {"content": "{}"}}]}
+            args = ["gst-harness", "run", str(config_path), "--db", str(root / "runs.sqlite"),
+                    "--id", "normalization"]
+            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "local-contract-fixture"}), patch("sys.argv", args):
+                with patch("evidence_harness.adapters.urlopen", return_value=io.BytesIO(json.dumps(response).encode())):
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        main()
+                    self.assertEqual(json.loads(out.getvalue())["holdout_baseline"]["cost"], 1)
+                validator.write_text(validator.read_text() + "# changed\n")
+                with patch("evidence_harness.adapters.urlopen") as opener, contextlib.redirect_stderr(io.StringIO()) as error:
+                    with self.assertRaises(SystemExit) as exc:
+                        main()
+                    self.assertEqual(exc.exception.code, 1)
+                    self.assertIn("different configuration", error.getvalue())
+                    opener.assert_not_called()

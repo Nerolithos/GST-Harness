@@ -143,12 +143,17 @@ class Journal:
 
 def run(*, journal: Journal, run_id: str, task: str, scope: str,
         baseline: dict[str, str], evaluate: Evaluator, proposer: Model,
-        policy: Policy, model_id: str, reviewer: Model | None = None) -> dict:
+        policy: Policy, model_id: str, reviewer: Model | None = None,
+        holdout: Evaluator | None = None, holdout_id: str | None = None) -> dict:
     from .memory import retrieve
 
     if not task.strip() or not scope.strip() or not baseline or any(
             not isinstance(key, str) or not isinstance(value, str) or not value for key, value in baseline.items()):
         raise ValueError("expected a task, evaluator scope and nonempty text artifacts")
+    if (holdout is not None) != bool(holdout_id):
+        raise ValueError("holdout evaluator and version ID must be supplied together")
+    if holdout is not None:
+        scope = digest([scope, holdout_id])
     signature = digest([scope, task, baseline, vars(policy), model_id])
     journal.start(run_id, scope, signature)
     events = journal.events(run_id)
@@ -158,9 +163,14 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
             raise ValueError("baseline must pass the evaluator validity gate")
         event = {"step": 0, "outcome": "baseline", "score": score.as_dict(),
                  "artifact": baseline, "candidate_id": digest(baseline)}
+        if holdout is not None:
+            validation = holdout(baseline)
+            if not validation.valid:
+                raise ValueError("baseline must pass the holdout validity gate")
+            event["holdout"] = validation.as_dict()
         journal.append(run_id, 0, event)
         events = [event]
-    seen = {row["candidate_id"] for row in events if row.get("score") is not None}
+    seen = {row["candidate_id"] for row in events if row.get("score") is not None and row["outcome"] != "holdout_error"}
     incumbent = next(row for row in reversed(events) if row["outcome"] in {"accepted", "baseline"})
     for step in range(len(events), policy.rounds + 1):
         report = incumbent["score"]
@@ -213,11 +223,27 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
                     event["outcome"] = "no_gain"
                 else:
                     event["outcome"] = "accepted"
+                    if holdout is not None:
+                        try:
+                            validation = holdout(artifact)
+                            prior = incumbent["holdout"]["buckets"]
+                            if validation.buckets.keys() != prior.keys():
+                                raise ValueError("holdout changed the bucket schema")
+                            event["holdout"] = validation.as_dict()
+                            if not validation.valid or any(
+                                    value > prior[key] for key, value in validation.buckets.items()):
+                                event["outcome"] = "holdout_rejected"
+                        except (ValueError, RuntimeError, OSError):
+                            event["outcome"] = "holdout_error"
+                            seen.discard(candidate_id)
         except (ValueError, RuntimeError, OSError) as exc:
             event.update(outcome="error", error=str(exc)[:500])
         journal.append(run_id, step, event)
         events.append(event)
         if event["outcome"] == "accepted":
             incumbent = event
-    return {"run": run_id, "baseline": events[0]["score"], "incumbent": incumbent,
-            "rounds": events[1:]}
+    result = {"run": run_id, "baseline": events[0]["score"], "incumbent": incumbent,
+              "rounds": events[1:]}
+    if holdout is not None:
+        result["holdout_baseline"] = events[0]["holdout"]
+    return result

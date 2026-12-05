@@ -53,6 +53,12 @@ Supply a JSON config like the [minimal example](examples/normalization/harness.j
 
 Use fixed bucket names and lower-is-better metrics. List judge and dataset files under `evaluator.inputs` so GST scopes memory to their contents. Bump the scope when other evaluator dependencies change. Generated executable code needs an isolation boundary in the evaluator. The evaluator command itself runs with host privileges.
 
+### Add a validation gate
+
+Add a `holdout` object alongside `evaluator` with the same `argv`, `inputs`, and optional `timeout` fields. Use a separate input split. A candidate is evaluated there after passing the development gate. GST retains the incumbent if validation fails, a validation bucket worsens, or the validator fails to run. List all validation data and scripts under `holdout.inputs` to invalidate resumes if they change.
+
+GST records detailed validation results in the local journal and final report. Prompts carry the decision only. Repeated promotion decisions still expose a signal, so reserve a third split for final reporting. Treat the journal as local experiment data if it contains private validation details.
+
 ## Evaluation
 
 | Check | Observed |
@@ -63,6 +69,8 @@ Use fixed bucket names and lower-is-better metrics. List judge and dataset files
 | Routing and normalization | **9 → 4** cost, **2.5 → 0** errors with reference proposers |
 
 These are deterministic mechanism and integration checks. Live model quality and held-out generalization are separate measurements. The [paired model runner](evals/live.py) compares off, self, and independent review across two tasks and two seeds, with token and wall-time reporting. See [replay fixtures](evals/replay.py) and [reference task runs](evals/offline.py) for the workloads behind the table.
+
+The [paired validation-gate assay](evals/holdout.py) uses the same two scripted proposals on both sides, with development, promotion validation, and final test inputs kept separate. Development errors reach zero in both arms. On the final test, normalization errors are **12 vs 0** and routing-policy errors are **18 vs 0**, summed over six fixtures per task, with the validation gate off vs on. Run it with `python3 -m evals.holdout`. It demonstrates a specific shortcut failure in a controlled setting. Live model gains and external benchmark results require separate measurements.
 
 Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 
