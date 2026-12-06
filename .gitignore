@@ -5,3 +5,5 @@ __pycache__/
 .state/
 build/
 dist/
+.DS_Store
+CLAUDE.md

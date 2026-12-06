@@ -1,0 +1,36 @@
+{
+  "task": "Improve solver.py, a pure-Python solver for a delivery assignment problem. solve(input_text) receives a TSV with header task_id_list, courier_id, total_score, willingness. Each row is a pre-enumerated candidate: a comma-separated task bundle offered to one courier, with a cost (lower is better) and an acceptance probability in [0,1]. Return a list of (task_id_list, couriers) rows, where task_id_list is the bundle string exactly as given and couriers is a list of courier ids for that bundle, primary first, then optional backups. Every task and every courier may appear at most once in the whole output, backups included. A row costs E = T_1 with T_k = w_k*s_k + (1-w_k)*T_(k+1), ending in the uncovered penalty of 100 per task in the bundle; the judge averages this over ascending and descending willingness order. Uncovered tasks cost 100 each. The objective is the mean case score over ten cases, lower is better; each bucket is one case. Hard rules: keep the signature solve(input_text: str) -> list; top-level imports only from time, random, heapq and collections.defaultdict; keep the line BUDGET_SEC = 10.0 unchanged and finish each case within it; keep the _finalize dedup step; file size at most 100 KB.",
+  "scope": "meituan-autosolver-v1",
+  "files": [
+    "solver.py"
+  ],
+  "evaluator": {
+    "argv": [
+      "python3",
+      "judge.py",
+      "../../../MTASA"
+    ],
+    "inputs": [
+      "judge.py"
+    ],
+    "timeout": 600
+  },
+  "proposer": {
+    "endpoint": "https://api.deepseek.com/chat/completions",
+    "model": "deepseek-flash",
+    "key_env": "DEEPSEEK_API_KEY",
+    "timeout": 300,
+    "extra": {
+      "response_format": {
+        "type": "json_object"
+      }
+    }
+  },
+  "policy": {
+    "rounds": 15,
+    "review": "adaptive",
+    "memory": true,
+    "max_output_tokens": 32000,
+    "review_tokens": 8000
+  }
+}
