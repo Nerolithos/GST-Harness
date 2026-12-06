@@ -2,7 +2,7 @@
 
 GST was extracted from [MTASA](https://github.com/Nerolithos/MTASA), a Meituan hackathon system in which a coding agent improves a delivery solver against a deterministic judge. This example runs that loop directly: MTASA's own judge, its ten development cases, a 15-round budget, and a single model as the proposer. It is the repository's first task with a real evaluator, a real baseline, and model-written code.
 
-The task is small on purpose. One file, one number, no tools. The starting point is the competition's greedy solver.
+The task is small on purpose. One file, one number, no tools. The starting point is MTASA's own density-aware greedy baseline: it ranks candidate rows by the expected per-task chain cost and keeps the first conflict-free pass. It scores 1083.51 on the ten cases. The competition's example solver, a plain `total_score` sort that ignores willingness, scores 1720.97 under the same judge.
 
 ## The task
 
