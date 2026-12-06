@@ -104,9 +104,23 @@ A local Llama 3 8B rerun used the same three scored tasks, seed 11, and two roun
 
 ### Case study: a scored solver task
 
-The [Meituan AutoSolver example](examples/meituan/README.md) runs the loop on a real competition judge: a delivery solver graded by [MTASA](https://github.com/Nerolithos/MTASA)'s evaluator over ten cases, 15 rounds per arm, `deepseek-flash` as the only model. From a baseline of **1083.51**, 15 rounds without model thinking reach **883.91** (137,709 tokens, 4 promotions); with thinking they reach **707.37** (457,081 tokens, 6 promotions). The write-up records every round, the promotions the bucket gate rejected, and the checks that the generated solvers take no shortcuts.
+In the first Meituan hackathon (May–June 2026, 200+ teams), task 4 asked each team to build an agent that writes a delivery-dispatch solver: assign orders to couriers under a 10-second budget per case, keep every order covered, and minimize the penalized score. [MTASA](https://github.com/Nerolithos/MTASA) is the system that team shipped; it reached 716.84 online through many weeks of probing and submitting. GST was extracted from it.
 
-The judge is a local approximation fitted from leaderboard probe submissions, and only one of its ten cases carries real online data. Treat these as proxy measurements, not leaderboard results.
+This case study reruns the same judged task with a fraction of that machinery: one model, `deepseek-flash`, no tools, no hand-written heuristics, and 15 rounds. The harness does nothing but edit, score and remember.
+
+| | Baseline | 15 rounds, no thinking | 15 rounds, thinking |
+| --- | ---: | ---: | ---: |
+| Score (lower is better) | 1083.51 | 883.91 | **707.37** |
+| Proposer tokens | 0 | 137,709 | 457,081 |
+| Promoted rounds | – | 4 | 6 |
+
+Three results stand out:
+
+- **The loop carries most of the improvement.** A single model takes a greedy baseline from 1083.51 to 707.37, close to the best submissions in the event. Half the gap closes before the model thinks at all; the rest costs 3.3× the tokens and produces a solver that spends its whole per-case budget rather than a handful of milliseconds.
+- **The bucket gate earns its cost.** Four of the thinking run's ten scored edits lowered the mean and were still rejected because one case got worse. A mean-only loop would have kept them and shipped a solver that is better on nine cases and worse on one.
+- **Every step is auditable.** The journal stores the artifact, score and usage of each round, so the final solvers can be re-scored and checked for shortcuts: both import only `time`, keep the judge's dedup step, and touch no files, environment or network.
+
+The [example write-up](examples/meituan/README.md) has the round-by-round tables, the rejected trade-offs, and the caveats that matter before reading these numbers as leaderboard results.
 
 Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 

@@ -5,3 +5,4 @@ __pycache__/
 .state/
 build/
 dist/
+CLAUDE.md
