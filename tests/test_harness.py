@@ -71,6 +71,25 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(resumed, result)
         self.assertEqual(len(self.seen), 1)
 
+    def test_min_gain_floor_rejects_small_improvements(self):
+        result = self.invoke(["good"], policy=Policy(rounds=1, min_gain=0.5))
+        self.assertEqual(result["rounds"][0]["outcome"], "no_gain")
+        self.assertEqual(result["incumbent"]["artifact"]["code"], "base")
+        with self.assertRaisesRegex(ValueError, "different configuration"):
+            self.invoke([], policy=Policy(rounds=1, min_gain=0.4))
+
+    def test_min_gain_below_the_improvement_still_promotes(self):
+        result = self.invoke(["good"], policy=Policy(rounds=1, min_gain=0.4))
+        self.assertEqual(result["rounds"][0]["outcome"], "accepted")
+        self.assertEqual(result["incumbent"]["artifact"]["code"], "good")
+
+    def test_rounds_can_be_extended_on_resume(self):
+        first = self.invoke(["good"], policy=Policy(rounds=1))
+        self.assertEqual(len(first["rounds"]), 1)
+        extended = self.invoke(["best"], policy=Policy(rounds=2))
+        self.assertEqual([step["outcome"] for step in extended["rounds"]], ["accepted", "accepted"])
+        self.assertEqual(extended["incumbent"]["artifact"]["code"], "best")
+
     def test_adaptive_review_and_scope(self):
         self.invoke(["trade", "malformed", "good"], policy=Policy(rounds=3, review="adaptive"))
         self.assertEqual([role for role, _, _ in self.seen], ["proposer", "proposer", "reviewer", "proposer"])

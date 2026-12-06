@@ -23,6 +23,7 @@ class Policy:
     rounds: int = 3
     review: str = "off"
     tolerance: float = 0.0
+    min_gain: float = 0.0
     memory: bool = True
     max_output_tokens: int = 1500
     review_tokens: int = 450
@@ -31,6 +32,7 @@ class Policy:
         if (type(self.rounds) is not int or self.rounds < 1
                 or self.review not in {"off", "self", "independent", "adaptive"}
                 or not math.isfinite(self.tolerance) or self.tolerance < 0
+                or not math.isfinite(self.min_gain) or self.min_gain < 0
                 or min(self.max_output_tokens, self.review_tokens) < 1):
             raise ValueError("invalid run policy")
 
@@ -168,7 +170,10 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
             raise ValueError("JSON edit files must be distinct names from the artifact bundle")
         for name in json_edit_files:
             json_object(baseline[name])
-    signature_parts = [scope, task, baseline, vars(policy), model_id]
+    settings = {key: value for key, value in vars(policy).items() if key not in {"rounds", "min_gain"}}
+    signature_parts = [scope, task, baseline, settings, model_id]
+    if policy.min_gain:
+        signature_parts.append({"min_gain": policy.min_gain})
     if json_edit_files:
         signature_parts.append({"json_edit_files": sorted(json_edit_files)})
     if protected_buckets is not None:
@@ -255,7 +260,9 @@ def run(*, journal: Journal, run_id: str, task: str, scope: str,
                          for key, value in candidate_score.buckets.items()
                          if key in protected):
                     event["outcome"] = "regressed"
-                elif candidate_score.cost >= report["cost"]:
+                elif (candidate_score.cost >= report["cost"]
+                      or (report["cost"] - candidate_score.cost)
+                      / max(1, abs(report["cost"])) < policy.min_gain):
                     event["outcome"] = "no_gain"
                 else:
                     event["outcome"] = "accepted"
