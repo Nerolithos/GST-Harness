@@ -108,20 +108,20 @@ A local Llama 3 8B rerun used the same three scored tasks, seed 11, and two roun
 
 In the first Meituan hackathon (May–June 2026, 200+ teams), task 4 asked each team to build an agent that writes a delivery-dispatch solver: assign orders to couriers under a 10-second budget per case, keep every order covered, and minimize the penalized score. [MTASA](https://github.com/Nerolithos/MTASA) is the system that team shipped; it reached 716.84 online through many weeks of probing and submitting. GST was extracted from it.
 
-This case study reruns the same judged task with a fraction of that machinery: one model, `deepseek-flash`, no tools, no hand-written heuristics, and 15 rounds. The harness does nothing but edit, score and remember.
+This case study reruns the same judged task with a fraction of that machinery: one model, `deepseek-flash`, thinking enabled, no tools, no hand-written heuristics, and 15 rounds. The harness does nothing but edit, score and remember.
 
-| | Baseline | 15 rounds, no thinking | 15 rounds, thinking |
-| --- | ---: | ---: | ---: |
-| Score (lower is better) | 1083.51 | 883.91 | **707.37** |
-| Proposer tokens | 0 | 137,709 | 457,081 |
-| Promoted rounds | – | 4 | 6 |
+| | Baseline | 15 rounds, thinking |
+| --- | ---: | ---: |
+| Score (lower is better) | 1083.51 | **707.37** |
+| Proposer tokens | 0 | 457,081 |
+| Promoted rounds | – | 6 |
 
-Three results stand out:
+Four results stand out:
 
-- **The loop carries most of the improvement.** A single model takes a greedy baseline from 1083.51 to 707.37, close to the best submissions in the event. Half the gap closes before the model thinks at all; the rest costs 3.3× the tokens and produces a solver that spends its whole per-case budget rather than a handful of milliseconds.
+- **The loop carries the improvement.** A single model takes a greedy baseline from 1083.51 to 707.37, close to the best submissions in the event. The final solver spends its whole per-case budget rather than a handful of milliseconds.
 - **The bucket gate earns its cost.** Four of the thinking run's ten scored edits lowered the mean and were still rejected because one case got worse. A mean-only loop would have kept them and shipped a solver that is better on nine cases and worse on one.
-- **Every step is auditable.** The journal stores the artifact, score and usage of each round, so the final solvers can be re-scored and checked for shortcuts: both import only `time`, keep the judge's dedup step, and touch no files, environment or network.
-- **The gain is not fitted to the ten cases.** Both final solvers were re-scored on two bundles the loop never saw: a second fitted bundle, and `informs-seeds2.0`, which the team assembled from real 2025 dispatch snapshots ([Meituan INFORMS TSL](https://github.com/meituan/Meituan-INFORMS-TSL-Research-Challenge)) to match the 2026 case structure. The thinking solver keeps its proportional gain — 729.55 from 1072.08 and 1028.09 from 1589.03, **−32%** and **−35%** against −34.5% in sample. The no-thinking solver drops to **−1%** on the real-snapshot bundle, so its four promotions were specific to the development set.
+- **Every step is auditable.** The journal stores the artifact, score and usage of each round, so the final solver can be re-scored and checked for shortcuts: it imports only `time`, keeps the judge's dedup step, and touches no files, environment or network.
+- **The gain is not fitted to the ten cases.** The final solver was re-scored on two bundles the loop never saw: a second fitted bundle, and `informs-seeds2.0`, which the team assembled from real 2025 dispatch snapshots ([Meituan INFORMS TSL](https://github.com/meituan/Meituan-INFORMS-TSL-Research-Challenge)) to match the 2026 case structure. It keeps its proportional gain — 729.55 from 1072.08 and 1028.09 from 1589.03, **−32%** and **−35%** against −34.5% in sample.
 
 The [example write-up](examples/meituan/README.md) has the round-by-round tables, the rejected trade-offs, and the caveats that matter before reading these numbers as leaderboard results.
 
