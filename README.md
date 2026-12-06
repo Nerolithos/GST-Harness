@@ -102,6 +102,12 @@ python3 -m evals.wine /path/to/wine_data.csv
 
 A local Llama 3 8B rerun used the same three scored tasks, seed 11, and two rounds per arm. With value-only JSON updates and response schemas, self-review supplied usable advice on **6/6** calls, up from **0/6**. Normalization reached zero errors with review off and with self-review. Independent review reduced its normalization error from **2.5 to 1**, and still missed the target. Neither protocol solved the routing or rule-inference tasks in this comparison. These nine paired attempts measure a combined protocol change on one underlying model.
 
+### Case study: a scored solver task
+
+The [Meituan AutoSolver example](examples/meituan/README.md) runs the loop on a real competition judge: a delivery solver graded by [MTASA](https://github.com/Nerolithos/MTASA)'s evaluator over ten cases, 15 rounds per arm, `deepseek-flash` as the only model. From a baseline of **1083.51**, 15 rounds without model thinking reach **883.91** (137,709 tokens, 4 promotions); with thinking they reach **707.37** (457,081 tokens, 6 promotions). The write-up records every round, the promotions the bucket gate rejected, and the checks that the generated solvers take no shortcuts.
+
+The judge is a local approximation fitted from leaderboard probe submissions, and only one of its ten cases carries real online data. Treat these as proxy measurements, not leaderboard results.
+
 Run the test suite with `python3 -m unittest discover -s tests`. If you build your own grader, open an issue with the task contract and a reproducible fixture. Small graders that exercise a new failure mode make especially good contributions.
 
 ## Origin
