@@ -55,7 +55,7 @@ flowchart LR
 - **Catch regressions that a mean hides.** Exact-match edits apply as a batch. The evaluator decides what counts as valid, and GST checks the mean and each bucket before accepting the patch.
 - **Use memory grounded in scores.** Retrieved notes carry a candidate hash and measured bucket deltas. Experiment evidence stays scoped to the task and evaluator inputs.
 - **Control review cost.** Choose `off`, `self`, `independent`, or `adaptive`. Self-review and independent review give you matched call budgets for role comparisons. Adaptive review triggers after two rounds without promotion.
-- **Resume with the evidence intact.** SQLite stores the artifact, parent, scores, usage, and outcome of each round. Rerun the same configuration and ID to continue after the last committed round. Use one process per run ID.
+- **Resume with the evidence intact.** SQLite stores the artifact, parent, scores, usage, and outcome of each round. Rerun the same configuration and ID to continue after the last committed round. The iteration limit is not part of the run identity, so raising `rounds` and rerunning extends a finished run. Use one process per run ID.
 
 ### Bring your own grader
 
@@ -78,6 +78,8 @@ GST records detailed validation results in the local journal and final report. P
 Genius accepts a deterministic numeric `objective` alongside diagnostic `buckets`. Return the leaderboard's cost directly, or negate a higher-is-better score. This value drives promotion, while `protected_buckets` selects the development buckets that may veto a candidate. Omit either field to keep the mean-cost and protect-every-bucket defaults. When configured, validation still protects its own objective and every validation bucket.
 
 For example, an evaluator can return `{"objective": 85, "buckets": {"invalid": 0, "slow": 1}}` and set `"protected_buckets": ["invalid"]` in the run configuration. A slower candidate can be considered if it lowers the official penalty and remains valid.
+
+Any lower cost counts as a gain by default. Set `policy.min_gain` to a relative floor such as `0.01` when the judge has measurement noise; candidates that improve less are recorded as `no_gain` and the incumbent stays. The floor is relative to the incumbent's cost, with a denominator of at least 1.
 
 Set `json_edit_files` to opt selected artifacts into value-only JSON updates. GST preserves keys and scalar types, rejects duplicate updates, and leaves the other files read-only in this mode. Text workflows still use exact-match edits. Set `structured_outputs: true` on a proposer or reviewer whose endpoint supports JSON Schema over Chat Completions. This checks response shape at generation time. Genius still decides whether a candidate obeys the task and improves its score.
 
