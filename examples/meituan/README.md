@@ -34,7 +34,7 @@ python3 -m evidence_harness.cli run examples/meituan/harness.json --id meituan-n
 python3 -m evidence_harness.cli inspect --id meituan-nothink
 ```
 
-The runs in this directory were made against MTASA `7534095`. MTASA's judge rewrites the solver's `BUDGET_SEC = 10.0` line to a local budget, 25 s by default. The online limit is 10 s on Meituan's servers, which ran about 3× faster than this machine in our measurements; 25 s local is therefore roughly the online budget, slightly stricter. The generated solvers stop on their own timer well before the judge's limit, so 10 s and 25 s give identical scores. A fourth argument to `judge.py` changes the budget.
+The runs in this directory were made against MTASA `7534095`. MTASA's judge rewrites the solver's `BUDGET_SEC = 10.0` line to a local budget, 25 s by default. The online limit is 10 s on Meituan's servers, which ran about 3× faster than this machine in our measurements; 25 s local is therefore roughly the online budget. The results below use the 25 s default, so they are measured on the machine's slower clock. A fourth argument to `judge.py` changes the budget; the [timing caveat](#caveats) records how the thinking solver's score moves with it.
 
 ## Results
 
@@ -106,12 +106,57 @@ The final solvers are the incumbents at the end of each run, copied verbatim fro
 3. **The bucket gate rejects real trade-offs and proxy noise alike.** Round 5 of the thinking run improves seven buckets and loses on one; round 11 raises three. Both are refused. Meanwhile rounds 13 (no thinking) and 7 (thinking) were promoted on gains of 0.0008 and 0.0038. On a fitted judge the harness cannot tell which is which.
 4. **Neither solver found a shortcut.** Both final files import only `time`, keep `BUDGET_SEC` and the `_finalize` dedup step, and never read files, the environment, or the network. MTASA's preflight enforces the import list; the rest was checked by hand and by replaying the score.
 
+## Out-of-sample
+
+The round tables above are in-sample: every score was measured on the ten cases the proposer saw. Two more bundles were used to check whether the gains survive on cases the loop never touched: `calibrated 2`, a second fitted bundle shipped with MTASA, and `informs-seeds2.0`, assembled by the team from real dispatch snapshots.
+
+### Where `informs-seeds2.0` comes from
+
+It is assembled, not collected. Each case is built from one `dt + dispatch_time` dispatch snapshot in the [Meituan INFORMS TSL Research Challenge](https://github.com/meituan/Meituan-INFORMS-TSL-Research-Challenge) 2025 open dataset: nearby orders are sampled down to 6, 15, 30 or 40 tasks, nearby couriers are sampled into normal, low-willingness, scarce and high-noise variants, and the rows are written in the 2026 task's `task_id_list / courier_id / total_score / willingness` format. `total_score` comes from approximate route distance plus current load, wait time, promise slack, a combo discount and noise; `willingness` comes from a smoothed historical acceptance rate scaled by distance, load, bundle size and slack. Two things were then aligned to the 2026 online task rather than left to the snapshot: the average willingness pressure (about 0.30, the level decoded from the team's probe submissions) and, for `large_seed301`, the official skeleton — 40 tasks, 80 couriers, all 780 task pairs, 27–53 couriers per pair, 33,780 rows.
+
+### Results
+
+All numbers are at the solver's own 10-second budget, so they line up with the competition's per-case limit.
+
+| Bundle | Baseline | 15 rounds, no thinking | 15 rounds, thinking |
+| --- | ---: | ---: | ---: |
+| Development, in sample | 1083.51 | 883.91 (−18.4%) | **710.20** (−34.5%) |
+| `calibrated 2` | 1072.08 | 889.29 (−17.1%) | **729.55** (−32.0%) |
+| `informs-seeds2.0` | 1589.03 | 1573.17 (−1.0%) | **1028.09** (−35.3%) |
+
+The dev row reads 710.20 here and 707.37 in the tables above because of the budget: the judge rewrites `BUDGET_SEC` to 25 s by default, and the thinking solver spends whatever it is given. At 10 s it loses 2.8 points. The no-thinking solver converges on its own timer and scores 883.91 either way.
+
+### What was matched
+
+The assembled cases reproduce the shape of their development counterparts. Counts, combo share and mean willingness:
+
+| Case | Tasks / couriers | Combo share | Mean willingness |
+| --- | --- | ---: | ---: |
+| `tiny_seed42` | 6 / 12 → 6 / 10 | 0.72 → 0.64 | 0.34 → 0.32 |
+| `small_seed100` | 15 / 27 → 15 / 28 | 0.88 → 0.77 | 0.39 → 0.34 |
+| `medium_seed201` | 30 / 62 → 30 / 60 | 0.93 → 0.87 | 0.29 → 0.32 |
+| `medium_seed202` | 30 / 62 → 30 / 60 | 0.93 → 0.88 | 0.43 → 0.31 |
+| `medium_seed203` | 30 / 62 → 30 / 60 | 0.93 → 0.88 | 0.40 → 0.30 |
+| `large_seed301` | 40 / 80 → 40 / 80 | 0.90 → 0.91 | 0.30 → 0.30 |
+| `large_seed302` | 40 / 80 → 40 / 80 | 0.90 → 0.91 | 0.25 → 0.30 |
+| `low_willingness_seed501` | 30 / 62 → 30 / 60 | 0.93 → 0.92 | 0.05 → 0.19 |
+| `scarce_couriers_seed401` | 40 / 22 → 40 / 20 | 0.95 → 0.90 | 0.21 → 0.31 |
+| `high_noise_seed601` | 30 / 62 → 30 / 60 | 0.93 → 0.88 | 0.32 → 0.31 |
+
+Candidate density and the cost scale were not matched, because both are set by the snapshots. Eight of the ten cases carry 45–75% fewer candidate rows than their development counterpart (seven in the 45–63% range, `low_willingness` at 75%); the two large cases are within 2%, having been built on the official skeleton. Cost means are 3–60% lower than their counterparts except `small_seed100`, which is 17% higher, and cost CV is higher on nine of the ten. The thinner pools are why the greedy baseline sits at 1589 instead of 1083: more tasks end up uncovered at 100 points each. This is a structural imitation, not a distributional twin, and the two out-of-sample scores should be read as a directional check.
+
+### Reading
+
+- **The thinking solver transfers.** −34.5% in sample, −32.0% on the second fitted bundle, −35.3% on the real-snapshot bundle. What it learned — chain expected cost, global assignment for backups, spending the budget — is a property of the problem, not of these ten files.
+- **The no-thinking solver does not.** −18.4% and −17.1% while the case structure is familiar, then −1.0% on the real snapshots. Its four promotions were fitted to the development set: the swap moves and the budget heuristics stopped paying as soon as the pools got thinner.
+- **One extra bundle changed the reading of one run.** The in-sample table makes both runs look like they work, at different prices. The third column is what separates them, and it costs nine scores.
+
 ## Caveats
 
 - **The judge is a proxy, not the leaderboard.** MTASA's `official_like` scorer approximates the competition's scoring. Only one of its ten cases carries real online data; the rest of the scoring shape was fitted from probe submissions. The numbers here are local measurements and should not be compared with online leaderboard scores.
-- **The development set is where the loop was tuned.** Every score here is measured on the ten cases the proposer saw. MTASA also ships `data/generated_cases/informs-seeds2.0` as a second bundle; scoring the final solvers against it is the transfer check, and it is left to the reader rather than run here.
+- **The development set is where the loop was tuned.** Every in-sample score comes from the ten cases the proposer saw. [Out-of-sample](#out-of-sample) is the check against two bundles it never saw, and it is the reason the no-thinking run should be read as a fitted result.
 - **The model is an alias.** `deepseek-flash` is a moving target. Reruns will not reproduce these exact round logs.
-- **Timing.** The thinking solver spends almost the whole per-case budget; the no-thinking solver finishes early on most cases but not on every bundle. Both are budget-insensitive: re-scoring the final solvers at 10 s reproduces 707.37 and 883.91 exactly, because each solver stops on its own timer rather than the judge's.
+- **Timing.** The no-thinking solver converges early and scores 883.91 at either budget. The thinking solver spends the whole per-case allowance, so its score depends on the budget: 707.37 at the judge's 25 s local default, 710.20 at the competition's 10 s. Every number in the out-of-sample table is at 10 s.
 
 ## Reproducing a single score
 
