@@ -1,3 +1,5 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # GST Harness
 
 **An agent harness for problems with a judge and a score.**
